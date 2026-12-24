@@ -1,7 +1,46 @@
-let transport = null;
-export function setMcpTransport(t) {
-    transport = t;
+import crypto from "node:crypto";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+// Clients often reconnect without closing, so cap how many sessions are kept.
+const MAX_SESSIONS = 100;
+let handler = null;
+/** Each client session gets its own transport and McpServer. */
+export function initMcpSessions(createServer) {
+    const sessions = new Map();
+    handler = async (req, res) => {
+        const id = req.headers["mcp-session-id"];
+        if (typeof id === "string") {
+            const existing = sessions.get(id);
+            if (!existing) {
+                // 404 tells the client to start a new session.
+                res.writeHead(404, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Session not found" }, id: null }));
+                return;
+            }
+            // Re-insert so the least recently used session is evicted first.
+            sessions.delete(id);
+            sessions.set(id, existing);
+            await existing.handleRequest(req, res);
+            return;
+        }
+        const transport = new StreamableHTTPServerTransport({
+            sessionIdGenerator: () => crypto.randomUUID(),
+            onsessioninitialized: (sessionId) => {
+                sessions.set(sessionId, transport);
+                const oldest = sessions.keys().next().value;
+                if (sessions.size > MAX_SESSIONS && oldest !== undefined) {
+                    void sessions.get(oldest)?.close();
+                    sessions.delete(oldest);
+                }
+            },
+        });
+        transport.onclose = () => {
+            if (transport.sessionId)
+                sessions.delete(transport.sessionId);
+        };
+        await createServer().connect(transport);
+        await transport.handleRequest(req, res);
+    };
 }
-export function getMcpTransport() {
-    return transport;
+export function getMcpHandler() {
+    return handler;
 }
