@@ -32,6 +32,27 @@ export function initMcpSessions(createServer: () => McpServer): void {
       return;
     }
 
+    let body: unknown;
+    if (req.method === "POST") {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null }));
+        return;
+      }
+
+      // Some clients (Joey) ping before initializing to check reachability.
+      const message = body as { method?: unknown; id?: unknown } | null;
+      if (message?.method === "ping" && message.id !== undefined) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }));
+        return;
+      }
+    }
+
     const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
       onsessioninitialized: (sessionId) => {
@@ -47,7 +68,7 @@ export function initMcpSessions(createServer: () => McpServer): void {
       if (transport.sessionId) sessions.delete(transport.sessionId);
     };
     await createServer().connect(transport);
-    await transport.handleRequest(req, res);
+    await transport.handleRequest(req, res, body);
   };
 }
 
