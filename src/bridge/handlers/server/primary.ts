@@ -2,7 +2,7 @@ import { createServer, IncomingMessage, ServerResponse } from "http";
 import { WebSocketServer } from "ws";
 import { WS_PORT, MCP_AUTH_TOKEN, HTTP_MODE } from "../../../config.js";
 import { dispatchHttp, dispatchWs, loadRoutes } from "../../../http/router.js";
-import { getMcpTransport } from "../../mcp-transport.js";
+import { getMcpHandler } from "../../mcp-transport.js";
 import {
   resetPrimaryState,
   setInstanceRole,
@@ -75,10 +75,10 @@ export async function startAsPrimary(): Promise<void> {
 
       // MCP Streamable HTTP endpoint (when --http mode is active)
       if (HTTP_MODE && req.url === "/mcp") {
-        const transport = getMcpTransport();
-        if (transport) {
+        const handleMcp = getMcpHandler();
+        if (handleMcp) {
           if (!checkAuth(req, res)) return;
-          void transport.handleRequest(req, res);
+          void handleMcp(req, res);
           return;
         }
       }
